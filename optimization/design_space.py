@@ -11,7 +11,7 @@ from .component_loader import ComponentLoader, SolarPanel, Battery
 
 @dataclass
 class CandidateSolution:
-    """Represents a candidate system configuration."""
+    """Represents a candidate system configuration with component model selection."""
     solar_kw: float
     battery_kwh: float
     solar_panels_count: int
@@ -19,6 +19,10 @@ class CandidateSolution:
     total_cost: float
     solar_panel_id: str
     battery_id: str
+    panel_efficiency: float = 0.0  # Efficiency of selected panel model
+    panel_area_m2: float = 0.0  # Area per panel in m²
+    total_roof_area_m2: float = 0.0  # Total roof area required
+    battery_efficiency: float = 0.0  # Efficiency of selected battery model
 
     def to_dict(self) -> Dict:
         """Convert to dictionary."""
@@ -29,7 +33,10 @@ class CandidateSolution:
             'battery_units': self.battery_units,
             'total_cost': round(self.total_cost, 2),
             'solar_panel_id': self.solar_panel_id,
-            'battery_id': self.battery_id
+            'battery_id': self.battery_id,
+            'panel_efficiency': round(self.panel_efficiency, 4),
+            'total_roof_area_m2': round(self.total_roof_area_m2, 2),
+            'battery_efficiency': round(self.battery_efficiency, 4)
         }
 
 
@@ -44,7 +51,8 @@ class DesignSpace:
         battery_min_kwh: float = 0.0,
         battery_max_kwh: float = 20.0,
         step_solar_kw: float = 1.0,
-        step_battery_kwh: float = 2.0
+        step_battery_kwh: float = 2.0,
+        roof_area_limit_m2: float = 100.0  # Typical residential roof area
     ):
         """
         Initialize design space generator.
@@ -57,6 +65,7 @@ class DesignSpace:
             battery_max_kwh: Maximum battery capacity (kWh)
             step_solar_kw: Step size for solar generation (default 1 kW)
             step_battery_kwh: Step size for battery capacity (default 2 kWh)
+            roof_area_limit_m2: Maximum available roof area in m² (default 100)
         """
         self.component_loader = component_loader
         self.solar_min_kw = solar_min_kw
@@ -65,6 +74,7 @@ class DesignSpace:
         self.battery_max_kwh = battery_max_kwh
         self.step_solar_kw = step_solar_kw
         self.step_battery_kwh = step_battery_kwh
+        self.roof_area_limit_m2 = roof_area_limit_m2
         
         self.solar_panels = component_loader.get_solar_panels()
         self.batteries = component_loader.get_batteries()

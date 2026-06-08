@@ -144,7 +144,7 @@ def get_user_inputs() -> dict:
     # Monthly electricity usage (kWh)
     while True:
         try:
-            monthly_kwh = float(input("   Monthly electricity usage (kWh) [e.g., 300]: "))
+            monthly_kwh = float(input("   Monthly electricity usage (kWh) [e.g., 800]: "))
             if monthly_kwh <= 0:
                 print("   ❌ Please enter a positive value.")
                 continue
@@ -355,14 +355,21 @@ def run_optimization(inputs: dict, workspace_root: str):
     
     # Create design space
     print("📐 Generating design space...")
+    daily_kwh = inputs['monthly_kwh'] / max(1, inputs.get('days', 30))
+    solar_max_kw = max(15.0, round((daily_kwh / 4.5) * 4.0, 1))
+    battery_max_kwh = max(20.0, round(daily_kwh * 1.5, 1))
+    solar_step_kw = 0.5 if solar_max_kw > 15.0 else 1.0
+    battery_step_kwh = 1.0 if battery_max_kwh > 20.0 else 2.0
+
     design_space = DesignSpace(
         component_loader=loader,
         solar_min_kw=1.0,
-        solar_max_kw=15.0,
+        solar_max_kw=solar_max_kw,
         battery_min_kwh=0.0,
-        battery_max_kwh=20.0,
-        step_solar_kw=1.0,
-        step_battery_kwh=2.0
+        battery_max_kwh=battery_max_kwh,
+        step_solar_kw=solar_step_kw,
+        step_battery_kwh=battery_step_kwh,
+        roof_area_limit_m2=100.0  # Typical residential roof area
     )
     candidates_all = design_space.generate_design_space()
     print(f"✓ Design space generated: {len(candidates_all)} combinations")
@@ -377,14 +384,19 @@ def run_optimization(inputs: dict, workspace_root: str):
         print(f"   Your budget: ₹{inputs['budget']:,.0f}")
         return
     
-    # Create objective function
+    # Create objective function with multi-objective weights
+    # Weights: solar (30%), grid (25%), battery (15%), efficiency (15%), panel_penalty (15%)
     print("\n🎯 Initializing objective function...")
     obj_func = ObjectiveFunction(
         load_file=load_file,
         weather_irradiance_file=irradiance_file,
         budget=inputs['budget'],
-        solar_weight=0.6,
-        grid_weight=0.4
+        solar_weight=0.30,
+        grid_weight=0.25,
+        battery_weight=0.15,
+        efficiency_weight=0.15,
+        panel_penalty_weight=0.15,
+        roof_area_limit_m2=100.0
     )
     
     # Create optimizer
@@ -398,6 +410,7 @@ def run_optimization(inputs: dict, workspace_root: str):
         mutation_rate=inputs['mutation_rate'],
         crossover_rate=0.8,
         elite_percentage=0.1,
+        target_monthly_kwh=inputs['monthly_kwh'],
         random_seed=42
     )
     

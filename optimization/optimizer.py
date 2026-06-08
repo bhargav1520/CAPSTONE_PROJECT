@@ -24,6 +24,7 @@ class GeneticAlgorithmOptimizer:
         mutation_rate: float = 0.1,
         crossover_rate: float = 0.8,
         elite_percentage: float = 0.1,
+        target_monthly_kwh: Optional[float] = None,
         random_seed: Optional[int] = None
     ):
         """
@@ -38,6 +39,7 @@ class GeneticAlgorithmOptimizer:
             mutation_rate: Probability of mutation (0-1)
             crossover_rate: Probability of crossover (0-1)
             elite_percentage: Percentage of best individuals to preserve
+            target_monthly_kwh: Expected monthly usage used to seed better candidates
             random_seed: For reproducibility
         """
         self.design_space = design_space
@@ -48,6 +50,7 @@ class GeneticAlgorithmOptimizer:
         self.mutation_rate = max(0.01, min(mutation_rate, 0.5))
         self.crossover_rate = max(0.5, min(crossover_rate, 0.99))
         self.elite_size = max(1, int(self.population_size * elite_percentage))
+        self.target_monthly_kwh = target_monthly_kwh
         
         if random_seed is not None:
             random.seed(random_seed)
@@ -86,6 +89,13 @@ class GeneticAlgorithmOptimizer:
                 
                 if candidate.total_cost <= self.budget:
                     population.append(candidate)
+
+        # Seed the population with a few load-aware candidates so the GA
+        # starts near sensible solar/battery sizes instead of only random cheap picks.
+        for candidate in self._seed_targeted_candidates():
+            if len(population) >= self.population_size:
+                break
+            population.append(candidate)
         
         # If not enough solutions, fill with smaller configurations
         while len(population) < self.population_size:
@@ -110,6 +120,41 @@ class GeneticAlgorithmOptimizer:
         print(f"Population initialized with {len(self.population)} individuals.\n")
         
         return self.population
+
+    def _seed_targeted_candidates(self) -> List[CandidateSolution]:
+        """Create a small set of candidates around a load-based target."""
+        if not self.target_monthly_kwh or self.target_monthly_kwh <= 0:
+            return []
+
+        daily_kwh = self.target_monthly_kwh / 30.0
+        solar_target = max(
+            self.design_space.solar_min_kw,
+            min(self.design_space.solar_max_kw, round((daily_kwh / 4.5) * 1.35, 1))
+        )
+        battery_target = max(
+            self.design_space.battery_min_kwh,
+            min(self.design_space.battery_max_kwh, round(daily_kwh * 0.75, 1))
+        )
+
+        seed_sizes = [
+            (solar_target, battery_target),
+            (min(self.design_space.solar_max_kw, round(solar_target * 1.15, 1)), battery_target),
+            (max(self.design_space.solar_min_kw, round(solar_target * 0.85, 1)), min(self.design_space.battery_max_kwh, round(battery_target * 1.25, 1))),
+            (min(self.design_space.solar_max_kw, round(solar_target * 1.25, 1)), min(self.design_space.battery_max_kwh, round(battery_target * 1.5, 1))),
+        ]
+
+        seeds: List[CandidateSolution] = []
+        seen = set()
+        for solar_kw, battery_kwh in seed_sizes:
+            key = (solar_kw, battery_kwh)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidate = self._create_candidate(solar_kw, battery_kwh)
+            if candidate.total_cost <= self.budget:
+                seeds.append(candidate)
+
+        return seeds
 
     def evaluate_population(self) -> List[Tuple[CandidateSolution, float]]:
         """
@@ -302,21 +347,37 @@ class GeneticAlgorithmOptimizer:
         }
 
     def _create_candidate(self, solar_kw: float, battery_kwh: float) -> CandidateSolution:
-        """Helper to create candidate from solar/battery sizes."""
+        """
+        Helper to create candidate from solar/battery sizes.
+        Populates all fields including efficiency and roof area.
+        """
         solar_results = self.design_space.calculate_solar_panels_needed(solar_kw)
         battery_results = self.design_space.calculate_battery_units_needed(battery_kwh)
         
-        best_solar = min(solar_results.items(), key=lambda x: x[1]['total_cost'])
-        best_battery = min(battery_results.items(), key=lambda x: x[1]['total_cost'])
+        best_solar_id, best_solar = min(solar_results.items(), key=lambda x: x[1]['total_cost'])
+        best_battery_id, best_battery = min(battery_results.items(), key=lambda x: x[1]['total_cost'])
+        
+        # Look up component specifications to get efficiency and area
+        panel_obj = self.design_space.component_loader.get_panel_by_id(best_solar_id)
+        battery_obj = self.design_space.component_loader.get_battery_by_id(best_battery_id)
+        
+        panel_efficiency = panel_obj.efficiency if panel_obj else 0.20
+        panel_area_m2 = panel_obj.area_m2 if panel_obj else 2.0
+        total_roof_area_m2 = best_solar['panels_count'] * panel_area_m2
+        battery_efficiency = battery_obj.efficiency if battery_obj else 0.92
         
         return CandidateSolution(
             solar_kw=solar_kw,
             battery_kwh=battery_kwh,
-            solar_panels_count=best_solar[1]['panels_count'],
-            battery_units=best_battery[1]['units'],
-            total_cost=best_solar[1]['total_cost'] + best_battery[1]['total_cost'],
-            solar_panel_id=best_solar[0],
-            battery_id=best_battery[0]
+            solar_panels_count=best_solar['panels_count'],
+            battery_units=best_battery['units'],
+            total_cost=best_solar['total_cost'] + best_battery['total_cost'],
+            solar_panel_id=best_solar_id,
+            battery_id=best_battery_id,
+            panel_efficiency=panel_efficiency,
+            panel_area_m2=panel_area_m2,
+            total_roof_area_m2=total_roof_area_m2,
+            battery_efficiency=battery_efficiency
         )
 
     def print_results(self, results: Dict):
@@ -341,6 +402,8 @@ class GeneticAlgorithmOptimizer:
         print(f"  Grid Dependency: {metrics['grid_dependency']:>33.1f}%")
         print(f"  Solar Utilization: {metrics['solar_utilization']:>31.1f}%")
         print(f"  Avg. Battery SoC: {metrics['avg_soc']:>32.1f}%")
+        print(f"  Grid Cost (Optimized): ₹{metrics['optimized_grid_cost']:>24,.0f}")
+        print(f"  Grid Cost (Baseline): ₹{metrics['baseline_grid_cost']:>25,.0f}")
         print(f"  Estimated Savings: ₹{metrics['estimated_savings']:>30,.0f}")
         
         print(f"\n🏆 FITNESS SCORE: {results['best_fitness']:.2f}/100")
