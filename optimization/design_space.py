@@ -21,8 +21,13 @@ class CandidateSolution:
     battery_id: str
     panel_efficiency: float = 0.0  # Efficiency of selected panel model
     panel_area_m2: float = 0.0  # Area per panel in m²
+    total_panel_area_m2: float = 0.0  # Total panel area required
     total_roof_area_m2: float = 0.0  # Total roof area required
     battery_efficiency: float = 0.0  # Efficiency of selected battery model
+    solar_cost: float = 0.0  # Cost of solar system
+    battery_cost: float = 0.0  # Cost of battery system
+    installation_cost: float = 0.0  # 15% installation overhead
+    battery_solar_ratio: float = 0.0  # Battery-to-solar ratio
 
     def to_dict(self) -> Dict:
         """Convert to dictionary."""
@@ -35,8 +40,11 @@ class CandidateSolution:
             'solar_panel_id': self.solar_panel_id,
             'battery_id': self.battery_id,
             'panel_efficiency': round(self.panel_efficiency, 4),
+            'total_panel_area_m2': round(self.total_panel_area_m2, 2),
             'total_roof_area_m2': round(self.total_roof_area_m2, 2),
-            'battery_efficiency': round(self.battery_efficiency, 4)
+            'battery_efficiency': round(self.battery_efficiency, 4),
+            'battery_solar_ratio': round(self.battery_solar_ratio, 4),
+            'installation_cost': round(self.installation_cost, 2)
         }
 
 
@@ -52,10 +60,10 @@ class DesignSpace:
         battery_max_kwh: float = 20.0,
         step_solar_kw: float = 1.0,
         step_battery_kwh: float = 2.0,
-        roof_area_limit_m2: float = 100.0  # Typical residential roof area
+        available_roof_area_m2: float = 50.0  # Available roof area for panels
     ):
         """
-        Initialize design space generator.
+        Initialize design space generator with real-world constraints.
         
         Args:
             component_loader: ComponentLoader instance
@@ -65,7 +73,7 @@ class DesignSpace:
             battery_max_kwh: Maximum battery capacity (kWh)
             step_solar_kw: Step size for solar generation (default 1 kW)
             step_battery_kwh: Step size for battery capacity (default 2 kWh)
-            roof_area_limit_m2: Maximum available roof area in m² (default 100)
+            available_roof_area_m2: Maximum available roof area in m² (default 50)
         """
         self.component_loader = component_loader
         self.solar_min_kw = solar_min_kw
@@ -74,7 +82,7 @@ class DesignSpace:
         self.battery_max_kwh = battery_max_kwh
         self.step_solar_kw = step_solar_kw
         self.step_battery_kwh = step_battery_kwh
-        self.roof_area_limit_m2 = roof_area_limit_m2
+        self.available_roof_area_m2 = available_roof_area_m2
         
         self.solar_panels = component_loader.get_solar_panels()
         self.batteries = component_loader.get_batteries()
@@ -141,6 +149,134 @@ class DesignSpace:
         
         return results
 
+    def estimate_required_solar_capacity(self, daily_load_kwh: float, average_peak_sun_hours: float = 4.5) -> float:
+        """
+        Estimate required solar capacity for a given daily load.
+        
+        Engineering Feasibility Check:
+        Minimum solar capacity should be able to generate sufficient energy over the day.
+        
+        Formula:
+            required_solar_capacity_kw = daily_load_kwh / average_peak_sun_hours
+        
+        Args:
+            daily_load_kwh: Daily load in kWh
+            average_peak_sun_hours: Average peak sun hours per day (default 4.5)
+            
+        Returns:
+            Estimated required solar capacity in kW
+        """
+        if average_peak_sun_hours <= 0:
+            return 0.0
+        return daily_load_kwh / average_peak_sun_hours
+
+    def is_solar_adequate(self, solar_kw: float, daily_load_kwh: float, average_peak_sun_hours: float = 4.5) -> bool:
+        """
+        Check if solar capacity is adequate for the given load.
+        
+        Args:
+            solar_kw: Solar capacity in kW
+            daily_load_kwh: Daily load in kWh
+            average_peak_sun_hours: Average peak sun hours per day
+            
+        Returns:
+            True if solar capacity is adequate, False otherwise
+        """
+        required_solar = self.estimate_required_solar_capacity(daily_load_kwh, average_peak_sun_hours)
+        return solar_kw >= required_solar * 0.8  # Allow 20% margin
+
+    def validate_engineering_feasibility(self, candidate: 'CandidateSolution', 
+                                         monthly_load_kwh: float, 
+                                         average_peak_sun_hours: float = 4.5) -> Dict:
+        """
+        Validate engineering feasibility of a candidate solution.
+        
+        Checks:
+        1. Solar capacity is adequate for the load
+        2. Battery-to-solar ratio is reasonable (<2.0)
+        3. Total system is not oversized (solar kW < 3x minimum requirement)
+        
+        Args:
+            candidate: CandidateSolution to validate
+            monthly_load_kwh: Monthly load in kWh
+            average_peak_sun_hours: Average peak sun hours per day
+            
+        Returns:
+            Dictionary with validation results
+        """
+        daily_load_kwh = monthly_load_kwh / 30.0
+        required_solar = self.estimate_required_solar_capacity(daily_load_kwh, average_peak_sun_hours)
+        
+        results = {
+            'is_feasible': True,
+            'required_solar_kw': round(required_solar, 2),
+            'actual_solar_kw': candidate.solar_kw,
+            'solar_adequate': candidate.solar_kw >= required_solar * 0.8,
+            'battery_solar_ratio': round(candidate.battery_kwh / candidate.solar_kw, 2) if candidate.solar_kw > 0 else 0,
+            'battery_solar_ratio_ok': (candidate.battery_kwh / candidate.solar_kw <= 2.0) if candidate.solar_kw > 0 else True,
+            'not_oversized': candidate.solar_kw <= required_solar * 3.0,
+            'issues': []
+        }
+        
+        if not results['solar_adequate']:
+            results['issues'].append(f"Solar capacity {candidate.solar_kw}kW is insufficient for {daily_load_kwh:.1f}kWh daily load (needs ~{required_solar:.1f}kW)")
+            results['is_feasible'] = False
+        
+        if not results['battery_solar_ratio_ok']:
+            results['issues'].append(f"Battery-to-solar ratio {results['battery_solar_ratio']} exceeds maximum 2.0")
+            results['is_feasible'] = False
+        
+        if not results['not_oversized']:
+            results['issues'].append(f"Solar capacity {candidate.solar_kw}kW is excessively oversized (max {required_solar * 3.0:.1f}kW)")
+            results['is_feasible'] = False
+        
+        return results
+
+    def create_candidate_solution(self, solar_kw: float, battery_kwh: float) -> CandidateSolution:
+        """
+        Create a fully populated CandidateSolution with installation overhead, 
+        efficiencies, panel area, and battery-to-solar ratio.
+        """
+        solar_results = self.calculate_solar_panels_needed(solar_kw)
+        battery_results = self.calculate_battery_units_needed(battery_kwh)
+        
+        best_solar_id, best_solar = min(solar_results.items(), key=lambda x: x[1]['total_cost'])
+        best_battery_id, best_battery = min(battery_results.items(), key=lambda x: x[1]['total_cost'])
+        
+        panel_obj = self.component_loader.get_panel_by_id(best_solar_id)
+        battery_obj = self.component_loader.get_battery_by_id(best_battery_id)
+        
+        panel_efficiency = panel_obj.efficiency if panel_obj else 0.20
+        panel_area_m2 = panel_obj.area_m2 if panel_obj else 2.0
+        total_panel_area_m2 = best_solar['panels_count'] * panel_area_m2
+        battery_efficiency = battery_obj.efficiency if battery_obj else 0.92
+        
+        solar_cost = best_solar['total_cost']
+        battery_cost = best_battery['total_cost']
+        installation_cost = (solar_cost + battery_cost) * 0.15  # 15% installation overhead
+        total_cost = solar_cost + battery_cost + installation_cost
+        
+        battery_solar_ratio = battery_kwh / solar_kw if solar_kw > 0 else 0.0
+        
+        return CandidateSolution(
+            solar_kw=solar_kw,
+            battery_kwh=battery_kwh,
+            solar_panels_count=best_solar['panels_count'],
+            battery_units=best_battery['units'],
+            total_cost=total_cost,
+            solar_panel_id=best_solar_id,
+            battery_id=best_battery_id,
+            panel_efficiency=panel_efficiency,
+            panel_area_m2=panel_area_m2,
+            total_panel_area_m2=total_panel_area_m2,
+            total_roof_area_m2=total_panel_area_m2,
+            battery_efficiency=battery_efficiency,
+            solar_cost=solar_cost,
+            battery_cost=battery_cost,
+            installation_cost=installation_cost,
+            battery_solar_ratio=battery_solar_ratio
+        )
+
     def generate_design_space(self) -> List[CandidateSolution]:
         """
         Generate all valid candidate solutions within design space.
@@ -165,33 +301,8 @@ class DesignSpace:
         )
         
         for solar_kw in solar_values:
-            solar_results = self.calculate_solar_panels_needed(solar_kw)
-            
             for battery_kwh in battery_values:
-                battery_results = self.calculate_battery_units_needed(battery_kwh)
-                
-                # Select cheapest option for each size
-                best_solar = min(
-                    solar_results.items(),
-                    key=lambda x: x[1]['total_cost']
-                )
-                best_battery = min(
-                    battery_results.items(),
-                    key=lambda x: x[1]['total_cost']
-                )
-                
-                solar_panel_id = best_solar[0]
-                battery_id = best_battery[0]
-                
-                candidate = CandidateSolution(
-                    solar_kw=solar_kw,
-                    battery_kwh=battery_kwh,
-                    solar_panels_count=best_solar[1]['panels_count'],
-                    battery_units=best_battery[1]['units'],
-                    total_cost=best_solar[1]['total_cost'] + best_battery[1]['total_cost'],
-                    solar_panel_id=solar_panel_id,
-                    battery_id=battery_id
-                )
+                candidate = self.create_candidate_solution(solar_kw, battery_kwh)
                 candidates.append(candidate)
         
         return candidates
@@ -219,27 +330,7 @@ class DesignSpace:
         solar_kw = random.choice(solar_values)
         battery_kwh = random.choice(battery_values)
         
-        solar_results = self.calculate_solar_panels_needed(solar_kw)
-        battery_results = self.calculate_battery_units_needed(battery_kwh)
-        
-        best_solar = min(
-            solar_results.items(),
-            key=lambda x: x[1]['total_cost']
-        )
-        best_battery = min(
-            battery_results.items(),
-            key=lambda x: x[1]['total_cost']
-        )
-        
-        return CandidateSolution(
-            solar_kw=solar_kw,
-            battery_kwh=battery_kwh,
-            solar_panels_count=best_solar[1]['panels_count'],
-            battery_units=best_battery[1]['units'],
-            total_cost=best_solar[1]['total_cost'] + best_battery[1]['total_cost'],
-            solar_panel_id=best_solar[0],
-            battery_id=best_battery[0]
-        )
+        return self.create_candidate_solution(solar_kw, battery_kwh)
 
     def filter_by_budget(self, candidates: List[CandidateSolution], budget: float) -> List[CandidateSolution]:
         """

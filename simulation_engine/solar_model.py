@@ -41,8 +41,9 @@ class SolarModel:
             h = hour % len(self.irradiance_profile)
             normalized_irradiance = max(0.0, self.irradiance_profile[h])
 
-        generation = self.solar_capacity_kw * normalized_irradiance
-        generation *= self.efficiency * self.performance_ratio
+        # solar_capacity_kw is already the rated installed capacity at STC.
+        # Apply irradiance and performance ratio once; do not multiply by panel efficiency again.
+        generation = self.solar_capacity_kw * normalized_irradiance * self.performance_ratio
 
         return max(0.0, generation)
 

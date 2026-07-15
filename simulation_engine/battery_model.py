@@ -30,7 +30,10 @@ class BatteryModel:
 
         energy = min(energy, self.max_charge_kw)
         space = self.max_soc - self.soc
-        charged = min(energy * self.efficiency, max(0.0, space))
+        # Store the full input energy — efficiency loss is modelled on discharge only.
+        # This matches the standard NREL/HOMER single-trip convention where the
+        # round-trip efficiency (e.g. 90%) is applied once at output.
+        charged = min(energy, max(0.0, space))
         self.soc += charged
         self.total_charged_kwh += charged
         return charged
@@ -41,12 +44,14 @@ class BatteryModel:
 
         demand = min(demand, self.max_discharge_kw)
         available = self.soc - self.min_soc
-        if self.efficiency == 0:
+        if available <= 0 or self.efficiency == 0:
             return 0.0
 
-        discharged = min(demand / self.efficiency, max(0.0, available))
-        self.soc -= discharged
-        delivered = discharged * self.efficiency
+        # Remove from SOC; apply efficiency to get energy delivered to load.
+        # e.g. efficiency=0.90: removing 1 kWh from SOC delivers 0.90 kWh.
+        energy_from_soc = min(demand, max(0.0, available))
+        self.soc -= energy_from_soc
+        delivered = energy_from_soc * self.efficiency
         self.total_discharged_kwh += delivered
         return delivered
 
@@ -54,4 +59,4 @@ class BatteryModel:
         return self.soc
 
     def get_soc_percent(self):
-        return (self.soc / self.capacity_kwh) * 100
+        return (self.soc / self.capacity_kwh) * 100 if self.capacity_kwh > 0 else 0.0

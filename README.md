@@ -1,177 +1,125 @@
-# CAPSTONE_PROJECT
+# Intelligent Energy Management System (IEMS)
 
-Integrated Energy Management System for:
-- synthetic load generation,
-- PV + battery + grid simulation,
-- scenario comparison and optimization,
-- summary report generation.
+An integrated software suite to model, simulate, and optimize residential solar PV and battery energy storage systems (BESS) under real-world weather, component, and utility tariff conditions.
 
-## 1) Project Structure
+---
+
+## 1. Project Directory Structure
+
+The project is organized into modular directory components:
 
 ```text
-Capstone_Project/
-	application/
-		report_generator.py
-		scenario_generator.py
-	optimization/
-		optimizer.py
-	outputs/
-		cleaned_hourly.csv
-		daily_profiles.npy
-		weather_irradiance.csv
-		test_simulation.csv
-		simulation_results_formatted.txt
-	results/
-		simulation_outputs.csv
-		optimization_results.csv
-		report_summary.json
-	simulation_engine/
-		run_simulation.py
-		simulator.py
-		load_model.py
-		solar_model.py
-		battery_model.py
-		energy_flow.py
-		economics.py
-		weather_solar_fetch.py
-	synthetic_load/
-		data_preprocessing.py
-		train_kmeans.py
-		markov_model.py
-		validate_model.py
-		metadata.json
-		markov_transition.npy
+CAPSTONE_PROJECT/
+├── optimization/               ← Sizing Optimizer (Genetic Algorithm)
+│   ├── main.py                 ← Interactive CLI entry point
+│   ├── optimizer.py            ← GA core evolution & operators
+│   ├── objective_functions.py  ← Multi-objective fitness evaluator
+│   ├── design_space.py         ← Sizing combination & feasibility constraints
+│   ├── component_loader.py     ← Panel & battery CSV dataset parser
+│   └── README.md               ← Sizing optimizer documentation
+├── simulation_engine/          ← Hour-by-hour System Simulator
+│   ├── simulator.py            ← Main simulation wrapper & summaries
+│   ├── energy_flow.py          ← Hourly power dispatch logic
+│   ├── battery_model.py        ← Battery state & efficiency tracker
+│   ├── solar_model.py          ← Solar PV output calculator
+│   ├── load_model.py           ← Electricity load parser
+│   └── weather_solar_fetch.py  ← NASA POWER weather data downloader
+├── synthetic_load/             ← Markov-Chain Load Generator
+│   ├── data_preprocessing.py   ← Smart meter data cleaner
+│   ├── train_kmeans.py         ← Daily load profile clustering
+│   ├── markov_model.py         ← Markov chain transition simulator
+│   ├── validate_model.py       ← Validation metrics & graphing script
+│   └── README.md               ← Load generator documentation
+├── Datasets/                   ← Component Datasets
+│   ├── solar_panel_dataset.csv ← 25 commercial PV panel models
+│   └── battery_dataset.csv     ← 25 lithium-ion battery models
+├── outputs/                    ← Generated Load & Weather Data
+├── results/                    ← Exported Optimization Outputs (JSON/CSV)
+└── requirements.txt            ← Third-party dependencies list
 ```
 
-## 2) How the Simulation Works
+---
 
-Main flow:
-1. Load profile is read from `outputs/cleaned_hourly.csv`.
-2. Solar generation is computed from `outputs/weather_irradiance.csv` (`shortwave_radiation` or `ghi_wm2`) and system size (`solar_kw`).
-3. Energy dispatch order per hour:
-	 - Solar -> Load
-	 - Remaining Solar -> Battery charge
-	 - Battery discharge -> Remaining Load
-	 - Grid -> Remaining unmet Load
-	 - Unused Solar -> Curtailed Solar
-4. Hourly values are aggregated into summary metrics.
+## 2. Project Workflow & Architecture
 
-Core implementation files:
-- `simulation_engine/run_simulation.py`: entry-point script.
-- `simulation_engine/simulator.py`: orchestrates models and computes summary.
-- `simulation_engine/energy_flow.py`: dispatch logic and result tracking.
-- `simulation_engine/battery_model.py`: SoC, charge/discharge limits, efficiency.
-- `simulation_engine/solar_model.py`: PV generation model.
-- `simulation_engine/load_model.py`: load input parser.
+The system operates in three primary stages to synthesize profiles, simulate hourly energy dispatch, and optimize hardware sizes:
 
-## 3) Inputs and Outputs
+### Stage 1: Data Preparation
+1.  **Load Generation:** The `synthetic_load` module processes smart meter data, clusters it into daily shapes, and uses a Markov Chain to generate a realistic hourly load profile (saved as a CSV in `outputs/`).
+2.  **Solar Resource Fetching:** The weather downloader queries the NASA POWER API using coordinates (e.g., Bangalore) to fetch historical hourly solar irradiance data (saved as a CSV in `outputs/`).
 
-### Inputs
-- `outputs/cleaned_hourly.csv`
-	- Expected load column: `t_kWh` or `load_kWh` or `load_kwh`
-- `outputs/weather_irradiance.csv`
-	- Expected irradiance column: `shortwave_radiation` or `ghi_wm2`
-- Runtime parameters (in `simulation_engine/run_simulation.py` or custom script)
-	- `solar_kw`
-	- `battery_kwh`
-	- `battery_charge_kw`
-	- `battery_discharge_kw`
+### Stage 2: Sizing Optimization (Genetic Algorithm)
+1.  The user specifies their monthly energy consumption, budget, roof area, and location.
+2.  The optimization module (`optimization/`) loads the solar panels and battery models from the `Datasets/` directory.
+3.  The Genetic Algorithm evaluates candidate sizes by passing them to the simulator to model a month of hourly system behavior.
+4.  It iteratively evolves the sizing parameters to maximize savings and grid independence.
 
-### Outputs
-- `outputs/test_simulation.csv`
-	- Hourly columns: `load, solar_available, solar_used, battery_charge, battery_discharge, curtailed_solar, grid, soc`
-- `outputs/simulation_results_formatted.txt`
-	- Human-readable hourly table + summary
-- `results/optimization_results.csv`
-	- Design-space results for different PV/battery sizes
-- `results/report_summary.json`
-	- Final KPI summary
+### Stage 3: Hourly Dispatch Simulation
+During evaluation, the `simulation_engine/` models the electricity flow for every hour of the simulation period according to these rules:
 
-## 4) Key Metrics Explained
-
-- `Total Load`: Sum of hourly load.
-- `Grid Used`: Sum of hourly grid import.
-- `Solar Used`: Solar consumed directly by load.
-- `Battery Discharge`: Energy delivered from battery to load.
-- `Solar Curtailed`: Generated solar that was neither consumed nor stored.
-- `Average SoC (%)`: Mean battery state of charge.
-- `Grid Dependency (%)`: `(Grid Used / Total Load) * 100`.
-
-## 5) Quick Start
-
-### IEMS Optimization (NEW - Recommended)
-
-```bash
-pip install -r requirements.txt
-python -m optimization.main
+```
+                  ┌──────────────────────────────┐
+                  │     Solar PV Generation      │
+                  └──────────────┬───────────────┘
+                                 │
+                   [Direct Load Consumption]
+                                 ▼
+                  ┌──────────────────────────────┐
+                  │    Satisfy House Demand      │
+                  └──────────────┬───────────────┘
+                                 │
+                      [Excess Solar Stored]
+                                 ▼
+                  ┌──────────────────────────────┐
+                  │    Charge Battery Storage    │
+                  └──────────────┬───────────────┘
+                                 │
+                      [Surplus Solar Wasted]
+                                 ▼
+                  ┌──────────────────────────────┐
+                  │    Solar Curtailment / Waste │
+                  └──────────────────────────────┘
 ```
 
-**Interactive Inputs:**
-- Monthly electricity usage (kWh) - Check your electricity bill for "Units" or "kWh consumed"
-- System calculates tiered pricing automatically (realistic Indian slab rates)
-- Total budget for solar system (₹)
-- Location (bangalore, mumbai, delhi, etc.)
-- Number of days for load profile (default: 30)
-- Optional: Advanced options (population size, generations, mutation rate)
+*   **Deficit Flow:** If solar generation is less than demand, the battery discharges to cover the load. If the battery is depleted, the remaining demand is imported from the utility grid.
 
-**Tiered Pricing (Domestic):**
-- 0-50 kWh: ₹3/kWh
-- 50-100 kWh: ₹4.5/kWh
-- 100-200 kWh: ₹6/kWh
-- 200-500 kWh: ₹8/kWh
-- 500+ kWh: ₹12/kWh
+---
 
-**Example for 350 kWh/month:**
-- Bill = (50×₹3) + (50×₹4.5) + (100×₹6) + (150×₹8) = **₹2,175**
+## 3. Input & Output Specification
 
-**Output:**
-- Optimal solar + battery sizing
-- System cost and budget utilization
-- Performance metrics (grid dependency, savings, etc.)
-- Results saved to `results/latest_optimization_result.json`
+### Input Files
+*   **Hourly Load profile (`outputs/monthly_synthetic_*.csv`):** Includes a datetime column and an hourly load column (in kWh).
+*   **Irradiance profile (`outputs/weather_irradiance_*.csv`):** Includes hourly shortwave radiation (in $\text{W/m}^2$) or Global Horizontal Irradiance (GHI).
 
-### Legacy Simulation
+### Output Files
+*   **`results/latest_optimization_result.json`:** Contains the final sizing configuration, component IDs, budget utilization, financial savings, and fitness score from the latest GA run.
 
-```bash
-python -m simulation_engine.run_simulation
-```
+---
 
-Optional:
-- Fetch weather data into `outputs/weather_irradiance.csv`:
+## 4. Key Performance Indicators (KPIs)
 
-```bash
-python -m simulation_engine.weather_solar_fetch
-```
+*   **Grid Dependency:** The percentage of your household's total energy demand supplied by the utility grid.
+*   **Solar Utilization:** The percentage of the total generated solar energy that was actually consumed by the household load (either directly or stored in the battery for later use).
+*   **Solar Curtailment:** Solar energy generated during peak hours that could not be used or stored because the load was too small and the battery was already fully charged.
+*   **Battery State of Charge (SoC):** The instantaneous remaining energy in the battery, tracked hourly between its minimum depth of discharge and maximum capacity.
+*   **Slab-Weighted Tariff:** Billing calculated using tiered energy rates, reflecting domestic billing structures in India (avoiding the most expensive high-usage energy tiers).
+*   **ROI (Return on Investment):** The ratio of annual grid bill savings to the total initial system cost (including installation overhead).
 
-- Generate report JSON:
+---
 
-```bash
-python -m application.report_generator
-```
+## 5. Quick Start Instructions
 
-## 6) Synthetic Load Pipeline
-
-Use `synthetic_load/` when you need training or synthetic profile generation:
-1. `synthetic_load/data_preprocessing.py`
-2. `synthetic_load/train_kmeans.py`
-3. `synthetic_load/markov_model.py`
-4. `synthetic_load/validate_model.py`
-
-Generated artifacts include:
-- `synthetic_load/markov_transition.npy`
-- `synthetic_load/metadata.json`
-- model artifacts like `synthetic_load/kmeans_model.pkl`
-
-## 7) Recommended Data Management
-
-To avoid losing old experiments:
-- Keep training artifacts under `synthetic_load/`.
-- Keep simulation run outputs under `outputs/` and `results/`.
-- Create dated snapshot folders before major reruns.
-- Commit snapshots to Git for reproducibility.
-
-## 8) Notes
-
-- `Datasets/` (if used) is typically ignored in Git because of size.
-- Use relative paths from project root when running modules.
-- Python module mode (`python -m ...`) is preferred over direct script execution.
+1.  Ensure you have Python installed, then install dependencies:
+    ```bash
+    pip install -r requirements.txt
+    ```
+2.  Run the interactive sizing optimization:
+    ```bash
+    python -m optimization.main
+    ```
+3.  Run the synthetic load generator training pipeline:
+    ```bash
+    python -m synthetic_load.data_preprocessing
+    python -m synthetic_load.train_kmeans
+    python -m synthetic_load.markov_model
+    ```

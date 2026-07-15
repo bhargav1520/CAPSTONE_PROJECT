@@ -62,17 +62,22 @@ class HybridSystemSimulator:
         df.to_csv(path, index=False)
 
     def summary(self):
-        total_load = sum(self.results["load"])
-        total_grid = sum(self.results["grid"])
-        total_solar = sum(self.results["solar_used"])
-        total_battery_discharge = sum(self.results["battery_discharge"])
-        total_curtailment = sum(self.results.get("curtailed_solar", []))
+        totals = self.energy_flow.totals()
+        total_load = totals["load"]
+        total_grid = totals["grid"]
+        total_solar_available = totals["solar_available"]
+        total_solar_used = totals["solar_used"]
+        total_battery_charge = totals["battery_charge"]
+        total_battery_discharge = totals["battery_discharge"]
+        total_curtailment = totals["curtailed_solar"]
         avg_soc = sum(self.results["soc"]) / len(self.results["soc"]) if self.results["soc"] else 0.0
 
         return {
             "Total Load": float(round(total_load, 2)),
+            "Solar Available": float(round(total_solar_available, 2)),
             "Grid Used": float(round(total_grid, 2)),
-            "Solar Used": float(round(total_solar, 2)),
+            "Solar Used": float(round(total_solar_used, 2)),
+            "Battery Charged": float(round(total_battery_charge, 2)),
             "Battery Discharge": float(round(total_battery_discharge, 2)),
             "Solar Curtailed": float(round(total_curtailment, 2)),
             "Average SoC (%)": float(round(avg_soc, 2)),

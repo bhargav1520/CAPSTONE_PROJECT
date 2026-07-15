@@ -1,483 +1,95 @@
-## 🧬 Optimization Engine - Genetic Algorithm for IEMS
+# Optimization Engine — Sizing Genetic Algorithm
 
-This folder contains the **Genetic Algorithm (GA) based optimization engine** for the Intelligent Energy Management System (IEMS). It automatically finds the optimal combination of solar system size and battery capacity to maximize savings and minimize grid dependency.
+This module implements a Genetic Algorithm (GA) to find the optimal size of a household rooftop solar PV array and battery energy storage system. It balances grid independence, solar self-consumption, physical limits, and financial return.
 
 ---
 
-## 📁 Module Structure
+## 1. Folder Structure & Code Files
 
-```
+```text
 optimization/
-├── component_loader.py        # Load solar panels and batteries from CSV
-├── design_space.py            # Generate valid combinations of solar/battery sizes
-├── objective_functions.py     # Define fitness function for evaluation
-├── optimizer.py               # Genetic Algorithm implementation
-├── main.py                    # CLI interface (user entry point)
-├── __init__.py                # Package initialization
-└── README.md                  # This file
+├── main.py                 ← Interactive CLI entry point
+├── optimizer.py            ← GA core evolution & operators
+├── objective_functions.py  ← Multi-objective fitness evaluator
+├── design_space.py         ← Sizing combination & feasibility constraints
+├── component_loader.py     ← Panel & battery CSV dataset parser
+├── workflow.md             ← Sizing workflow details & flowchart
+└── README.md               ← This file
 ```
 
 ---
 
-## 🚀 Quick Start
+## 2. Key Terminology (Simple Definitions)
 
-### 1. Run the Optimization
-
-```bash
-# From project root
-python -m optimization.main
-
-# Or directly
-cd optimization
-python main.py
-```
-
-### 2. Follow the Interactive Prompts
-
-```
-📋 USER INPUTS
-
-   Monthly electricity usage (kWh) [e.g., 300]: 350
-   
-   💡 Calculated Monthly Bill (Tiered Pricing): ₹2,175.00
-   
-   Total budget for solar system (₹) [e.g., 500000]: 600000
-   
-   Location [bangalore, mumbai, delhi...]: bangalore
-   
-   Number of days for load profile [default: 30]: 30
-   
-   Advanced Options (press Enter for defaults):
-   Population size [default: 30]: 
-   Generations [default: 50]: 
-   Mutation rate [default: 0.1]:
-```
-
-**Input Guide:**
-- **Monthly Electricity Usage (kWh)**: Your actual consumption from the meter (not bill amount)
-- **Tiered Pricing**: System automatically calculates bill with realistic Indian slab rates
-- **Total Budget**: Maximum budget available for solar + battery system
-- **Location**: City name for solar irradiance data (Bangalore, Mumbai, Delhi, etc.)
-- **Number of Days**: Duration for load profile generation in days (default 30 is recommended)
-- **Advanced Options**: Tuning parameters for GA (optional, defaults are good for most cases)
-
-### 3. Results
-
-The system will output:
-- **Optimal solar size** (kW) and **battery capacity** (kWh)
-- **System cost** and **budget utilization**
-- **Performance metrics**: grid dependency, solar utilization, estimated savings
-- **Fitness score** and optimization statistics
-- Results saved to `results/latest_optimization_result.json`
+*   **Solar Curtailment (Wasted Solar):** 
+    Solar panels produce electricity when the sun shines. If your home's load is low and your battery is already fully charged, the excess solar power cannot be used or stored. This unused solar energy is curtailed (wasted).
+*   **Solar Utilization:** 
+    The percentage of generated solar energy that is actually consumed by the house (either directly or stored in the battery for night use) instead of being wasted.
+*   **Grid Dependency:** 
+    The proportion of your total household electricity consumption imported from the utility grid. Higher solar PV and battery capacities reduce grid dependency.
+*   **Mutation (in Genetic Algorithms):** 
+    The process of introducing small, random variations to the solar or battery sizing genes during the evolutionary search. This helps the GA explore new configurations and prevents it from getting stuck in a local optimum.
+*   **Battery-to-Solar Ratio (BSR):** 
+    Calculated as $\text{Battery capacity (kWh)} / \text{Solar capacity (kW)}$. For residential systems, a balanced ratio is $1.0\text{ kWh/kW}$ to $1.5\text{ kWh/kW}$.
 
 ---
 
-## 📊 Module Descriptions
+## 3. Core Sizing Calculations (With Examples)
 
-### `component_loader.py`
-**Purpose:** Load and manage solar panel and battery specifications from CSV datasets.
+The optimization engine evaluates and ranks candidate sizing configurations using three core calculations:
 
-**Classes:**
-- `SolarPanel`: Dataclass for solar panel specifications
-  - `panel_id`, `rated_power_w`, `efficiency`, `area_m2`, `cost_per_panel`, `lifetime_years`, `degradation_rate`
-  
-- `Battery`: Dataclass for battery specifications
-  - `battery_id`, `capacity_kwh`, `max_charge_kw`, `max_discharge_kw`, `efficiency`, `cost`, `cycle_life`, `depth_of_discharge`
-
-- `ComponentLoader`: Loads datasets, provides lookup functions, prints summaries
-
-**Key Methods:**
-```python
-loader = ComponentLoader('Datasets')
-loader.load_solar_panels()        # Returns List[SolarPanel]
-loader.load_batteries()           # Returns List[Battery]
-loader.get_panel_by_id('SP_IND_001')
-loader.get_battery_by_id('BAT_IND_001')
-```
+### 3.1 Battery-to-Solar Ratio (BSR)
+The BSR determines if the system components are balanced.
+*   **Formula:**
+    $$\text{BSR} = \frac{\text{Battery Sizing (kWh)}}{\text{Solar Sizing (kW)}}$$
+*   **Example:** A system with $4.0\text{ kW}$ solar and $4.0\text{ kWh}$ battery has:
+    $$\text{BSR} = \frac{4.0\text{ kWh}}{4.0\text{ kW}} = 1.0\text{ (Optimal BSR)}$$
+    If the BSR drops below $1.0$, a soft penalty of **$-40$ points** is subtracted from the fitness score to prevent undersizing the battery.
 
 ---
 
-### `design_space.py`
-**Purpose:** Generate valid combinations of solar and battery sizes constrained by budget.
-
-**Classes:**
-- `CandidateSolution`: Represents a system configuration
-  - `solar_kw`, `battery_kwh`, `solar_panels_count`, `battery_units`, `total_cost`, `solar_panel_id`, `battery_id`
-
-- `DesignSpace`: Generates and manages candidate solutions
-  - Converts solar/battery sizes to component counts
-  - Calculates total costs
-  - Filters by budget constraints
-
-**Key Methods:**
-```python
-design_space = DesignSpace(loader)
-
-# Get random valid solution
-candidate = design_space.generate_random_solution()
-
-# Generate all combinations
-all_candidates = design_space.generate_design_space()
-
-# Filter by budget
-candidates = design_space.filter_by_budget(all_candidates, budget=500000)
-```
+### 3.2 Slab-Weighted Electricity Tariff
+Electricity billing in India uses a tiered slab structure (higher consumption units cost more per kWh). The optimizer calculates bills using these tiered rates to compute accurate annual financial savings.
+*   **Domestic Billing Slabs (India):**
+    *   $0 - 50\text{ kWh}$ $\to$ ₹3.00 / kWh
+    *   $50 - 100\text{ kWh}$ $\to$ ₹4.50 / kWh
+    *   $100 - 200\text{ kWh}$ $\to$ ₹6.00 / kWh
+    *   $200 - 500\text{ kWh}$ $\to$ ₹8.00 / kWh
+    *   $500+\text{ kWh}$ $\to$ ₹12.00 / kWh
+*   **Example (Baseline Bill for 350 kWh/month):**
+    1.  First 50 units: $50 \times \text{₹3.00} = \text{₹150}$
+    2.  Next 50 units: $50 \times \text{₹4.50} = \text{₹225}$
+    3.  Next 100 units: $100 \times \text{₹6.00} = \text{₹600}$
+    4.  Remaining 150 units: $150 \times \text{₹8.00} = \text{₹1,200}$
+    *   **Total Monthly Bill:** $\text{₹150} + \text{₹225} + \text{₹600} + \text{₹1,200} = \text{₹2,175}$
+*   **Savings Calculation:** If the solar system reduces grid import to $200\text{ kWh/month}$, the new bill is $\text{₹150} + \text{₹225} + \text{₹600} = \text{₹975}$.
+    *   **Monthly Savings:** $\text{₹2,175} - \text{₹975} = \text{₹1,200/month}$ (₹14,400/year).
 
 ---
 
-### `objective_functions.py`
-**Purpose:** Evaluate fitness (quality) of candidate solutions using the simulator.
-
-**Classes:**
-- `ObjectiveFunction`: Calculates fitness scores
-
-**Fitness Calculation:**
-```
-Fitness = (Solar Weight × Solar Utilization) + (Grid Weight × Grid Reduction)
-        + SoC Bonus (if battery in ideal range)
-```
-
-- **Maximizes:** Solar utilization, savings, battery health
-- **Minimizes:** Grid dependency
-- **Constraint:** Budget (rejects over-budget solutions)
-
-**Key Methods:**
-```python
-obj_func = ObjectiveFunction(
-    load_file='outputs/cleaned_hourly.csv',
-    weather_irradiance_file='outputs/weather_irradiance.csv',
-    budget=500000
-)
-
-# Evaluate single candidate
-fitness, metrics = obj_func.evaluate(candidate)
-# Returns: (fitness_score: float, metrics: dict)
-
-# Batch evaluation
-results = obj_func.evaluate_batch(candidate_list)
-```
+### 3.3 6-Component Fitness Score
+The overall fitness score (from $0$ to $100$) represents the candidate's quality:
+$$\text{Fitness} = 0.30 \cdot \text{Solar Utilization} + 0.25 \cdot \text{Grid Reduction} + 0.20 \cdot \text{ROI Score} + 0.10 \cdot \text{Battery Health} + 0.10 \cdot \text{Roof Area Score} + 0.05 \cdot \text{System Balance} - \text{Penalties}$$
+*   **ROI Sizing Score:** ROI is normalized against a realistic residential benchmark of **$20\%$ annual return**:
+    $$\text{ROI Score} = \min\left(100.0, \frac{\text{ROI (\%)}}{20.0} \times 100\right)$$
+*   **Hard Constraints:** Sizing solutions that exceed the budget or the available roof area are assigned a penalty score of **$-1000$** (immediate rejection).
 
 ---
 
-### `optimizer.py`
-**Purpose:** Genetic Algorithm for optimization.
+## 4. GA Sizing Workflow
 
-**Algorithm Steps:**
-1. **Initialize**: Create random population of solutions
-2. **Evaluate**: Score each solution using simulator
-3. **Select**: Tournament selection of best individuals
-4. **Crossover**: Blend genes from two parents
-5. **Mutate**: Random perturbations
-6. **Elitism**: Preserve best individuals
-7. **Repeat**: For N generations
-
-**Key Features:**
-- ✓ Population: 20-100 individuals
-- ✓ Generations: 10-200
-- ✓ Mutation rate: 1-50%
-- ✓ Crossover rate: 50-99%
-- ✓ Elite preservation: Top 10%
-
-**Classes:**
-- `GeneticAlgorithmOptimizer`: GA implementation
-
-**Key Methods:**
-```python
-ga = GeneticAlgorithmOptimizer(
-    design_space=design_space,
-    objective_function=obj_func,
-    budget=budget,
-    population_size=30,
-    generations=50,
-    mutation_rate=0.1
-)
-
-results = ga.evolve()
-# Returns best solution and fitness history
-
-ga.print_results(results)
-```
+1.  **Initialize Population:** The GA creates an initial population of sizing candidates using a mix of random valid candidates ($70\%$) and load-targeted candidates ($30\%$) based on the monthly kWh load.
+2.  **Evaluate Sizing:** The objective function calls `HybridSystemSimulator` in the `simulation_engine/` folder to run an hour-by-hour power dispatch simulation for each candidate, returning grid and solar utilization metrics.
+3.  **Parent Selection:** Candidates are selected for reproduction using Tournament Selection (where tournament size scales with the population size).
+4.  **Crossover & Mutation:** Sizing genes are blended during crossover using independent blending factors. Mutation adds random noise to capacities, shrinking by $70\%$ over the generations to allow fine-tuning.
+5.  **Dynamic Repair:** If a child configuration exceeds the budget, the optimizer dynamically shrinks the battery capacity (or solar capacity) in $0.5$ steps until the system is valid and within budget.
+6.  **Elitism:** The top $10\%$ best sizing configurations are carried forward directly to the next generation.
 
 ---
 
-### `main.py`
-**Purpose:** Interactive CLI for end-users.
+## 5. Crucial Sizing Guidelines
 
-**Features:**
-- ✓ User-friendly prompts
-- ✓ Input validation
-- ✓ Data verification
-- ✓ Rich formatted output
-- ✓ JSON result export
-- ✓ Error handling
-
-**Run Command:**
-```bash
-python main.py
-```
-
----
-
-## 🎯 How Optimization Works
-
-### Input Data Required
-
-1. **Synthetic Load** (`outputs/cleaned_hourly.csv`)
-   - Hourly energy consumption (kWh)
-
-2. **Weather/Irradiance** (`outputs/weather_irradiance.csv`)
-   - Optional but recommended
-   - Solar irradiance data (W/m²)
-
-3. **Component Datasets**
-   - Solar panels CSV with 15 models
-   - Batteries CSV with 15 models
-
-4. **User Budget** (₹)
-   - Maximum allowable system cost
-
-### Process Flow
-
-```
-User Inputs (Monthly kWh, Budget)
-              ↓
-Load Components (Solar Panels, Batteries)
-              ↓
-Generate Design Space (All valid combinations)
-              ↓
-Filter by Budget (Remove expensive options)
-              ↓
-Initialize GA Population (Random solutions)
-              ↓
-+→ Evaluate Fitness (Run simulator for each)
-│   ↓
-│  Selection (Tournament)
-│   ↓
-│  Crossover (Blend sizes)
-│   ↓
-│  Mutation (Random changes)
-│   ↓
-│  Elitism (Preserve best)
-│   ↓
-└─ Repeat for N Generations
-              ↓
-Output Best Solution
-              ↓
-Export Results (JSON)
-```
-
----
-
-## 📈 Output Example
-
-```
-====================================================================
-                    OPTIMIZATION RESULTS
-====================================================================
-
-🎯 OPTIMAL SYSTEM CONFIGURATION
---------------------------------------------------
-  Solar Capacity: 8.5 kW (21 panels)
-  Battery Capacity: 12.0 kWh (4 units)
-  Total System Cost: ₹511,000
-  Budget Available: ₹600,000
-  Budget Utilization: 85.2%
-
-📊 PERFORMANCE METRICS
---------------------------------------------------
-  Grid Dependency: 22.5%
-  Solar Utilization: 68.3%
-  Avg. Battery SoC: 65.2%
-  Estimated Savings: ₹42,500
-
-🏆 FITNESS SCORE: 78.45/100
---------------------------------------------------
-
-📈 OPTIMIZATION STATISTICS
---------------------------------------------------
-  Generations: 50
-  Population Size: 30
-  Final Fitness: 78.45
-  Initial Fitness: 45.20
-  Improvement: +33.25
-
-====================================================================
-```
-
----
-
-## 🔧 Configuration & Parameters
-
-### GA Parameters (Tunable)
-
-| Parameter | Default | Range | Effect |
-|-----------|---------|-------|--------|
-| Population Size | 30 | 10-100 | More diversity, slower computation |
-| Generations | 50 | 10-200 | More evolution time, longer runtime |
-| Mutation Rate | 0.1 | 0.01-0.5 | Higher = more random changes |
-| Crossover Rate | 0.8 | 0.5-0.99 | Higher = more mixing |
-| Elite Size | 10% | 5-20% | Higher = more conservative |
-
-### Design Space Ranges
-
-| Parameter | Min | Max | Step |
-|-----------|-----|-----|------|
-| Solar Size | 1 kW | 15 kW | 1 kW |
-| Battery Size | 0 kWh | 20 kWh | 2 kWh |
-
-### Objective Function Weights
-
-```python
-solar_weight = 0.6    # 60% - Maximize solar usage
-grid_weight = 0.4     # 40% - Minimize grid dependency
-```
-
----
-
-## 🐛 Troubleshooting
-
-### Problem: "No valid solutions found within budget"
-**Solution:**
-- Increase budget
-- Reduce design space ranges
-- Check for realistic costs in component datasets
-
-### Problem: "Load file not found"
-**Solution:**
-- Run synthetic load generation first
-- Check `outputs/cleaned_hourly.csv` exists
-
-### Problem: Slow optimization
-**Solution:**
-- Reduce population size (e.g., 20 instead of 30)
-- Reduce generations (e.g., 30 instead of 50)
-- Use smaller design space
-
-### Problem: Results seem unrealistic
-**Solution:**
-- Verify input load data
-- Check component costs match market rates
-- Increase generations for better convergence
-
----
-
-## 📋 Integration with Simulation Engine
-
-The optimization engine directly uses `HybridSystemSimulator` for:
-- Solar generation calculation
-- Battery charge/discharge simulation
-- Energy flow dispatch logic
-- Grid dependency assessment
-- SoC (State of Charge) tracking
-
-**Simulation Parameters Auto-Calculated:**
-```python
-battery_charge_kw = battery_kwh / 2      # Assume 2-hour charge time
-battery_discharge_kw = battery_kwh / 2   # Assume 2-hour discharge time
-```
-
----
-
-## 📊 Results Export Format
-
-Results are saved as JSON with complete details:
-
-```json
-{
-  "timestamp": "2024-04-13T15:30:45.123456",
-  "user_inputs": {
-    "monthly_kwh": 350,
-    "budget_inr": 600000,
-    "location": "Mumbai",
-    "population_size": 30,
-    "generations": 50,
-    "mutation_rate": 0.1
-  },
-  "optimal_system": {
-    "solar_size_kw": 8.5,
-    "battery_size_kwh": 12.0,
-    "solar_panels_count": 21,
-    "battery_units": 4,
-    "total_cost_inr": 511000.0,
-    "solar_panel_id": "SP_IND_010",
-    "battery_id": "BAT_IND_011"
-  },
-  "performance_metrics": {
-    "grid_dependency_percent": 22.5,
-    "solar_utilization_percent": 68.3,
-    "avg_battery_soc_percent": 65.2,
-    "estimated_savings_inr": 42500.0,
-    "fitness_score": 78.45
-  },
-  "optimization_stats": {
-    "final_generation": 50,
-    "population_size": 30,
-    "final_fitness": 78.45,
-    "initial_fitness": 45.20,
-    "total_improvement": 33.25
-  }
-}
-```
-
----
-
-## 🎓 Use Cases
-
-### Use Case 1: Residential System Design
-- Input: 300 kWh/month usage, ₹400,000 budget
-- Output: 6 kW + 10 kWh optimal system
-- Benefit: Reduce grid dependency to <30%, save ₹35k/year
-
-### Use Case 2: Small Commercial System
-- Input: 800 kWh/month usage, ₹1,200,000 budget
-- Output: 12 kW + 15 kWh optimal system
-- Benefit: Achieve 70% solar self-consumption, ROI in 5 years
-
-### Use Case 3: Budget Optimization
-- Input: 500 kWh/month usage, ₹500,000 budget (tight)
-- Output: 5 kW + 5 kWh minimal system
-- Benefit: 40% solar offset, expandable
-
----
-
-## 📚 References & Standards
-
-- **MNRE Benchmarks**: Solar costs ₹50-90/Wp, Battery ₹5,000-10,000/kWh
-- **Indian Grid Tariff**: ₹8-12/kWh (used for savings calculation)
-- **Panel Degradation**: 0.4-0.55% annually
-- **Battery Efficiency**: 92-97% (Li-ion)
-- **Cycle Life**: 5,000-8,500 cycles (≈20 years)
-
----
-
-## ✅ Design Principles
-
-- **Modular**: Independent, reusable components
-- **Clean Code**: Well-documented, PEP-8 compliant
-- **Extensible**: Easy to add new components or constraints
-- **User-Friendly**: Interactive CLI with clear prompts
-- **Efficient**: Reuses simulation engine, caches results
-- **Realistic**: Uses real component data and market-aligned costs
-
----
-
-## 📝 License & Credits
-
-Part of IEMS Capstone Project
-Integrated Energy Management System for Solar + Battery + Grid Systems
-
----
-
-## 🤝 Contributing
-
-To extend the optimizer:
-
-1. **Add new constraints** → Modify `objective_functions.py`
-2. **Add component types** → Update `component_loader.py`
-3. **Tweak GA parameters** → Edit `optimizer.py`
-4. **Add new output formats** → Extend `main.py`
-
----
-
-**Last Updated:** April 2024
-**Version:** 1.0.0
+For a successful optimization, keep these budget and component sizing rules in mind:
+*   **Budgeting:** Allocate at least ₹60,000 per kW of solar and ₹120,000 per kWh of battery capacity, plus a $15\%$ installation overhead. 
+*   **Budget-Battery Conflict:** If your budget is too low, the optimizer will be forced to choose an undersized battery to fit within the cost limit. This conflict is flagged in the exported metrics as `budget_battery_conflict = True`.
+*   **Developer Onboarding:** For a detailed file walkthrough, execution flow chart, and case study examples, refer to [workflow.md].

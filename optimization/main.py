@@ -12,18 +12,14 @@ import numpy as np
 import pandas as pd
 import joblib
 
-# Add paths for simulation engine and synthetic load
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'simulation_engine'))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'synthetic_load'))
-
 from .component_loader import ComponentLoader
 from .design_space import DesignSpace
 from .objective_functions import ObjectiveFunction
 from .optimizer import GeneticAlgorithmOptimizer
 
 # Import existing modules for data generation
-from generate_synthetic_load import generate_synthetic_load, save_to_csv
-from weather_solar_fetch import fetch_nasa_power_irradiance
+from synthetic_load.generate_synthetic_load import generate_synthetic_load, save_to_csv
+from simulation_engine.weather_solar_fetch import fetch_nasa_power_irradiance
 
 
 class UIConstants:
@@ -163,6 +159,20 @@ def get_user_inputs() -> dict:
             if budget <= 0:
                 print("   ❌ Please enter a positive value.")
                 continue
+            # Display budget with comma formatting
+            print(f"   ✓ Budget set to: ₹{budget:,.0f}")
+            break
+        except ValueError:
+            print("   ❌ Invalid input. Please enter a number.")
+    
+    # Roof area available for solar panels
+    while True:
+        try:
+            roof_area = float(input("\n   Available roof area for solar panels (m²) [e.g., 50]: "))
+            if roof_area <= 0:
+                print("   ❌ Please enter a positive value.")
+                continue
+            print(f"   ✓ Roof area set to: {roof_area:.1f} m²")
             break
         except ValueError:
             print("   ❌ Invalid input. Please enter a number.")
@@ -185,7 +195,7 @@ def get_user_inputs() -> dict:
     except ValueError:
         days = 30
     
-    # Advanced options
+    # Advanced options (refined GA parameters for better diversity)
     print("\n   Advanced Options (press Enter for defaults):")
     
     try:
@@ -203,16 +213,17 @@ def get_user_inputs() -> dict:
         generations = 50
     
     try:
-        mut_rate = input("   Mutation rate [default: 0.1]: ").strip()
-        mutation_rate = float(mut_rate) if mut_rate else 0.1
+        mut_rate = input("   Mutation rate [default: 0.15]: ").strip()
+        mutation_rate = float(mut_rate) if mut_rate else 0.15
         mutation_rate = max(0.01, min(0.5, mutation_rate))
     except ValueError:
-        mutation_rate = 0.1
+        mutation_rate = 0.15
     
     return {
         'monthly_kwh': monthly_kwh,
         'monthly_bill': monthly_bill,
         'budget': budget,
+        'roof_area_m2': roof_area,
         'location': location,
         'days': days,
         'population_size': population_size,
@@ -369,7 +380,7 @@ def run_optimization(inputs: dict, workspace_root: str):
         battery_max_kwh=battery_max_kwh,
         step_solar_kw=solar_step_kw,
         step_battery_kwh=battery_step_kwh,
-        roof_area_limit_m2=100.0  # Typical residential roof area
+        available_roof_area_m2=inputs['roof_area_m2']
     )
     candidates_all = design_space.generate_design_space()
     print(f"✓ Design space generated: {len(candidates_all)} combinations")
@@ -384,22 +395,25 @@ def run_optimization(inputs: dict, workspace_root: str):
         print(f"   Your budget: ₹{inputs['budget']:,.0f}")
         return
     
-    # Create objective function with multi-objective weights
-    # Weights: solar (30%), grid (25%), battery (15%), efficiency (15%), panel_penalty (15%)
-    print("\n🎯 Initializing objective function...")
+    # Create objective function with real-world solar design constraints
+    # New 6-Component Fitness: 30% Solar + 25% Grid + 20% ROI + 10% Battery + 10% RoofArea + 5% Balance
+    print("\n🎯 Initializing objective function with real-world constraints...")
     obj_func = ObjectiveFunction(
         load_file=load_file,
         weather_irradiance_file=irradiance_file,
         budget=inputs['budget'],
-        solar_weight=0.30,
-        grid_weight=0.25,
-        battery_weight=0.15,
-        efficiency_weight=0.15,
-        panel_penalty_weight=0.15,
-        roof_area_limit_m2=100.0
+        available_roof_area_m2=inputs['roof_area_m2'],
+        solar_utilization_weight=0.30,      # 30%
+        grid_reduction_weight=0.25,         # 25%
+        roi_weight=0.20,                    # 20%
+        battery_health_weight=0.10,         # 10%
+        roof_area_weight=0.10,              # 10%
+        system_balance_weight=0.05,         # 5%
+        max_panel_efficiency=0.23,
+        average_peak_sun_hours=4.5
     )
     
-    # Create optimizer
+    # Create optimizer with refined GA parameters
     print("🧬 Initializing Genetic Algorithm...")
     optimizer = GeneticAlgorithmOptimizer(
         design_space=design_space,
@@ -409,7 +423,7 @@ def run_optimization(inputs: dict, workspace_root: str):
         generations=inputs['generations'],
         mutation_rate=inputs['mutation_rate'],
         crossover_rate=0.8,
-        elite_percentage=0.1,
+        elite_percentage=0.05,  # 5% elitism for diversity
         target_monthly_kwh=inputs['monthly_kwh'],
         random_seed=42
     )
@@ -464,7 +478,7 @@ def export_results(results: dict, inputs: dict, workspace_root: str):
             'grid_dependency_percent': metrics['grid_dependency'],
             'solar_utilization_percent': metrics['solar_utilization'],
             'avg_battery_soc_percent': metrics['avg_soc'],
-            'estimated_savings_inr': metrics['estimated_savings'],
+            'estimated_savings_inr': metrics.get('annual_savings', metrics.get('estimated_savings', 0.0)),
             'fitness_score': results['best_fitness']
         },
         'optimization_stats': {
@@ -507,7 +521,7 @@ def export_results(results: dict, inputs: dict, workspace_root: str):
     print(f"  {UIConstants.SUB_SEP}")
     print(f"    Grid Dependency:          {metrics['grid_dependency']:>15.1f}%")
     print(f"    Solar Utilization:        {metrics['solar_utilization']:>15.1f}%")
-    print(f"    Annual Savings:           ₹{metrics['estimated_savings'] * 12:>15,.2f}")
+    print(f"    Annual Savings:           ₹{metrics.get('annual_savings', metrics.get('estimated_savings', 0.0)):>15,.2f}")
     
     print(f"\n  🏆 OPTIMIZATION PERFORMANCE")
     print(f"  {UIConstants.SUB_SEP}")

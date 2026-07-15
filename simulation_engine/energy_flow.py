@@ -59,3 +59,14 @@ class EnergyFlow:
 
     def get_results(self):
         return self.results
+
+    def totals(self):
+        return {
+            "load": sum(self.results["load"]),
+            "solar_available": sum(self.results["solar_available"]),
+            "solar_used": sum(self.results["solar_used"]),
+            "battery_charge": sum(self.results["battery_charge"]),
+            "battery_discharge": sum(self.results["battery_discharge"]),
+            "curtailed_solar": sum(self.results["curtailed_solar"]),
+            "grid": sum(self.results["grid"]),
+        }

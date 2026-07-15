@@ -1,35 +1,35 @@
 {
-    "timestamp": "2026-06-08T19:18:23.154226",
+    "timestamp": "2026-07-15T14:35:01.791940",
     "user_inputs": {
-        "monthly_bill_inr": 1775.0,
-        "calculated_monthly_kwh": 300.0,
-        "budget_inr": 600000.0,
-        "location": "delhi",
+        "monthly_bill_inr": 9375.0,
+        "calculated_monthly_kwh": 1000.0,
+        "budget_inr": 1000000.0,
+        "location": "bangalore",
         "population_size": 30,
         "generations": 50,
-        "mutation_rate": 0.1
+        "mutation_rate": 0.15
     },
     "optimal_system": {
-        "solar_size_kw": 11.7,
-        "battery_size_kwh": 2.0,
-        "solar_panels_count": 28,
-        "battery_units": 1,
-        "total_cost_inr": 596000.0,
-        "solar_panel_id": "SP_IND_003",
-        "battery_id": "BAT_IND_001"
+        "solar_size_kw": 6.1,
+        "battery_size_kwh": 9.0,
+        "solar_panels_count": 15,
+        "battery_units": 3,
+        "total_cost_inr": 905625.0,
+        "solar_panel_id": "SP_IND_002",
+        "battery_id": "BAT_IND_002"
     },
     "performance_metrics": {
-        "grid_dependency_percent": 57.59,
-        "solar_utilization_percent": 29.79,
-        "avg_battery_soc_percent": 38.55,
-        "estimated_savings_inr": 1017.84,
-        "fitness_score": 38.4325
+        "grid_dependency_percent": 49.75,
+        "solar_utilization_percent": 33.33,
+        "avg_battery_soc_percent": 44.32,
+        "estimated_savings_inr": 56530.12,
+        "fitness_score": 53.279511801242236
     },
     "optimization_stats": {
         "final_generation": 50,
         "population_size": 30,
-        "final_fitness": 38.4325,
-        "initial_fitness": 23.6385,
-        "total_improvement": 14.793999999999997
+        "final_fitness": 53.279511801242236,
+        "initial_fitness": 46.577512287334585,
+        "total_improvement": 6.701999513907651
     }
 }
